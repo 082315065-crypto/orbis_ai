@@ -1,0 +1,8 @@
+flask
+flask-cors
+groq
+google-genai
+requests
+pypdf
+python-docx
+gunicorn
