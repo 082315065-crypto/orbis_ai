@@ -658,14 +658,7 @@ def health():
         "groq_model": GROQ_MODEL,
         "gemini_enabled": gemini_client is not None,
         "weather_enabled": bool(OPENWEATHER_API_KEY)
-    })({
-        "status": "healthy" if groq_client else "degraded",
-        "groq_key_loaded": groq_client is not None,
-        "groq_model": GROQ_MODEL,
-        "gemini_enabled": gemini_client is not None,
-        "weather_enabled": bool(OPENWEATHER_API_KEY)
     })
-
 
 # --------------------------------------------------
 # ÇALIŞTIRMA
