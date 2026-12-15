@@ -31,7 +31,7 @@ CORS(app)
 # Aşağıdaki satırlarda tırnak içindeki şey DEĞİŞKEN ADIDIR, anahtar değildir.
 # Bu satırlara dokunma.
 
-GROQ_API_KEY = os.getenv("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")
+GROQ_API_KEY = os.getenv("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")
 OPENWEATHER_API_KEY = os.getenv("af2648a3ed18d0980176039e36212b36")
 GEMINI_API_KEY = os.getenv("AQ.Ab8RN6LM4IeUUeDC1ru0t9nk9Bde4NtXlTVpcRsueDJVi9QdYQ")
 
@@ -46,6 +46,13 @@ GEMINI_API_KEY = os.getenv("AQ.Ab8RN6LM4IeUUeDC1ru0t9nk9Bde4NtXlTVpcRsueDJVi9QdY
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+
+# Gemini model adları sık değişir; gerekirse Render'da GEMINI_MODEL ile değiştir
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+
+# auto: Groq anahtarı varsa Groq, yoksa Gemini. Zorlamak için "groq" veya "gemini"
+AI_PROVIDER = os.getenv("AI_PROVIDER", "auto").lower()
 
 # Makale/dosya metninden modele gönderilecek en fazla karakter
 MAX_DOSYA_KARAKTER = 60000
@@ -386,6 +393,60 @@ def groq_cevap_uret(messages, temperature=0.4):
     raise RuntimeError(f"AI modeli kullanılamadı: {last_error}")
 
 
+def gemini_cevap_uret(messages, temperature=0.4):
+    if gemini_client is None:
+        raise RuntimeError("GEMINI_API_KEY tanımlı değil.")
+
+    sistem = "\n".join(m["content"] for m in messages if m["role"] == "system")
+    kullanici = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+
+    last_error = None
+    for model_name in [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]:
+        try:
+            response = gemini_client.models.generate_content(
+                model=model_name,
+                contents=kullanici,
+                config=types.GenerateContentConfig(
+                    system_instruction=sistem or None,
+                    max_output_tokens=6000
+                )
+            )
+            text = response.text
+            if text:
+                return text
+            last_error = RuntimeError("Gemini boş yanıt döndürdü.")
+        except Exception as error:
+            last_error = error
+
+    raise RuntimeError(f"Gemini kullanılamadı: {last_error}")
+
+
+def aktif_saglayici():
+    if AI_PROVIDER == "gemini" and gemini_client:
+        return "gemini"
+    if AI_PROVIDER == "groq" and groq_client:
+        return "groq"
+    if groq_client:
+        return "groq"
+    if gemini_client:
+        return "gemini"
+    return None
+
+
+def ai_cevap_uret(messages, temperature=0.4):
+    saglayici = aktif_saglayici()
+
+    if saglayici == "groq":
+        return groq_cevap_uret(messages=messages, temperature=temperature)
+    if saglayici == "gemini":
+        return gemini_cevap_uret(messages=messages, temperature=temperature)
+
+    raise RuntimeError(
+        "Ne GROQ_API_KEY ne de GEMINI_API_KEY tanımlı. "
+        "Render > Environment bölümüne en az birini ekleyin."
+    )
+
+
 def orbis_merkezi_motor(kullanici_sorusu, anlik_veri="", mod="akademi"):
     sistem_talimati = get_system_prompt(mod)
 
@@ -401,7 +462,7 @@ def orbis_merkezi_motor(kullanici_sorusu, anlik_veri="", mod="akademi"):
 
     temperature = 0.7 if mod in ["sohbet", "psikolog"] else 0.2
 
-    return groq_cevap_uret(messages=messages, temperature=temperature)
+    return ai_cevap_uret(messages=messages, temperature=temperature)
 
 
 # --------------------------------------------------
@@ -442,7 +503,7 @@ def gorsel_uret(kullanici_mesaji, mod):
         {"role": "user", "content": kullanici_mesaji}
     ]
 
-    ingilizce_prompt = groq_cevap_uret(
+    ingilizce_prompt = ai_cevap_uret(
         messages=prompt_messages,
         temperature=0.5
     )
@@ -648,17 +709,19 @@ def index():
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({
-        "status": "healthy" if groq_client else "degraded",
-        "groq_key_loaded": groq_client is not None,
+        "status": "healthy" if aktif_saglayici() else "degraded",
+        "active_provider": aktif_saglayici(),
         "groq_key_length": len(GROQ_API_KEY or ""),
+        "gemini_key_length": len(GEMINI_API_KEY or ""),
         "env_names_seen": sorted(
             k for k in os.environ
             if "KEY" in k.upper() or "GROQ" in k.upper() or "GEMINI" in k.upper()
         ),
         "groq_model": GROQ_MODEL,
-        "gemini_enabled": gemini_client is not None,
+        "gemini_model": GEMINI_MODEL,
         "weather_enabled": bool(OPENWEATHER_API_KEY)
     })
+
 
 # --------------------------------------------------
 # ÇALIŞTIRMA
